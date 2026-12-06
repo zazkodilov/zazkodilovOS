@@ -1,9 +1,12 @@
 package com.zazkodilov.launcher
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -11,7 +14,9 @@ import android.graphics.Matrix
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.media.ExifInterface
+import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
@@ -59,6 +64,7 @@ class MainActivity : Activity() {
     private val h = Handler(Looper.getMainLooper())
     private var mode = Mode.BOOT
     private lateinit var content: FrameLayout
+    private lateinit var md3: Md3
 
     // калькулятор
     private var expr = ""
@@ -88,13 +94,20 @@ class MainActivity : Activity() {
     // настройки
     private var pinCode = "1234"
     private var geminiKey = ""
-    private var geminiModel = "gemini-2.0-flash-lite"
+    private var geminiModel = DEFAULT_MODEL
     private var aiPrompt = DEFAULT_PROMPT
     private var nightMode = true
 
-    // ИИ
+    // ИИ и камера
     private var aiOut: TextView? = null
     private var aiText = ""
+    private var cam: InstantCamera? = null
+
+    // поиск TikTok
+    private var tiktokCache: String? = null
+    private var tiktokQuickAt = 0L
+    private var tiktokDeepAt = 0L
+    private var tiktokDeepRunning = false
 
     private val AI_MODELS = listOf(
         "ChatGPT" to "Ты ChatGPT от OpenAI. Отвечай кратко.",
@@ -123,14 +136,25 @@ class MainActivity : Activity() {
 
     companion object {
         const val DEFAULT_PROMPT = "Реши все по порядку, без воды, как можно короче и только ответы"
+        const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
+        // прежние значения по умолчанию — при обновлении заменяем на актуальную модель
+        val OLD_MODELS = setOf("gemini-2.0-flash-lite", "gemini-2.0-flash", "gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.5")
+        val TIKTOK_PKGS = listOf("com.zhiliaoapp.musically", "com.ss.android.ugc.trill", "com.zhiliaoapp.musically.go")
+        const val REQ_VOICE = 7
+        const val REQ_PHOTO_SYSTEM = 8
+        const val REQ_CAM_PERM = 9
+        const val REQ_PICK = 10
     }
 
     // ================= жизненный цикл =================
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        md3 = Md3(this)
         pinCode = prefs.getString("pin", "1234") ?: "1234"
         geminiKey = prefs.getString("gemini_key", "") ?: ""
-        geminiModel = prefs.getString("gemini_model", "gemini-2.0-flash-lite") ?: "gemini-2.0-flash-lite"
+        var gm = prefs.getString("gemini_model", DEFAULT_MODEL) ?: DEFAULT_MODEL
+        if (gm in OLD_MODELS) { gm = DEFAULT_MODEL; prefs.edit().putString("gemini_model", gm).apply() }
+        geminiModel = gm
         aiPrompt = prefs.getString("ai_prompt", DEFAULT_PROMPT) ?: DEFAULT_PROMPT
         nightMode = prefs.getBoolean("night", true)
 
@@ -148,7 +172,15 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        md3 = Md3(this)
+        tiktokQuickAt = 0L
         hideBars(); applyNightMode()
+        if (mode == Mode.AI) openCamQuiet()
+    }
+
+    override fun onPause() {
+        cam?.close()
+        super.onPause()
     }
 
     override fun onNewIntent(i: Intent) {
@@ -314,20 +346,22 @@ class MainActivity : Activity() {
     private fun pinView(): View {
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
-        col.setBackgroundColor(Color.BLACK)
+        col.setBackgroundColor(md3.surface)
         col.gravity = Gravity.CENTER_HORIZONTAL
         val need = if (pinChange) 4 else pinCode.length
         val dots = StringBuilder()
         for (i in 0 until need) dots.append(if (i < pin.length) "●" else "○").append(' ')
-        col.addView(label(if (pinChange) "Новый PIN" else "PIN", 16f, Color.GRAY, Gravity.CENTER).apply { setPadding(0, dp(40), 0, dp(6)) })
-        col.addView(label(dots.toString().trim(), 26f, Color.WHITE, Gravity.CENTER).apply { setPadding(0, 0, 0, dp(14)) })
+        col.addView(label(if (pinChange) "Новый PIN" else "PIN-код", 18f, md3.onSurfaceVariant, Gravity.CENTER).apply {
+            typeface = medium(); setPadding(0, dp(44), 0, dp(8))
+        })
+        col.addView(label(dots.toString().trim(), 28f, md3.primary, Gravity.CENTER).apply { setPadding(0, 0, 0, dp(16)) })
         if (locked()) {
             val sec = ((lockUntil - System.currentTimeMillis()) / 1000 + 1).toInt()
-            col.addView(label("Заблокировано: $sec с", 16f, 0xFFFF5252.toInt(), Gravity.CENTER))
+            col.addView(label("Заблокировано: $sec с", 16f, md3.error, Gravity.CENTER))
         } else {
-            col.addView(label("$digit", 56f, Color.WHITE, Gravity.CENTER).apply { typeface = Typeface.DEFAULT_BOLD })
-            col.addView(label("Vol+ = следующая цифра\nVol- = подтвердить цифру", 11f, Color.GRAY, Gravity.CENTER).apply { setPadding(0, dp(14), 0, 0) })
-            if (fails > 0) col.addView(label("Неверно. Попыток: ${3 - fails}", 12f, 0xFFFF8A80.toInt(), Gravity.CENTER).apply { setPadding(0, dp(8), 0, 0) })
+            col.addView(label("$digit", 64f, md3.onSurface, Gravity.CENTER).apply { typeface = medium() })
+            col.addView(label("Vol+ — следующая цифра\nVol- — подтвердить цифру", 12f, md3.onSurfaceVariant, Gravity.CENTER).apply { setPadding(0, dp(16), 0, 0) })
+            if (fails > 0) col.addView(label("Неверно. Попыток: ${3 - fails}", 13f, md3.error, Gravity.CENTER).apply { setPadding(0, dp(10), 0, 0) })
         }
         return col
     }
@@ -337,6 +371,7 @@ class MainActivity : Activity() {
         if (m != mode) menuSel = if (m == Mode.AIMENU) aiSel else 0
         mode = m
         game = null
+        if (m != Mode.AI) cam?.close()
         h.removeCallbacks(idleRun); h.removeCallbacks(battRun); h.removeCallbacks(pinTick)
         content.removeAllViews()
         if (fade) { content.alpha = 0f; content.animate().alpha(1f).setDuration(180).start() }
@@ -357,7 +392,7 @@ class MainActivity : Activity() {
             Mode.SETTINGS -> { menu = settingsItems(); content.addView(menuView("Настройки", menu)) }
             Mode.GAMES -> { menu = gameItems(); content.addView(menuView("Игры", menu)) }
             Mode.AIMENU -> { menu = aiItems(); content.addView(menuView("Выбери модель", menu)) }
-            Mode.AI -> content.addView(aiView())
+            Mode.AI -> { content.addView(aiView()); openCamQuiet() }
             Mode.ABOUT -> content.addView(aboutView())
             Mode.SLOTS -> startGame(SlotsView(this))
             Mode.FLAP -> startGame(FlapView(this))
@@ -419,20 +454,29 @@ class MainActivity : Activity() {
 
         val bar = LinearLayout(this)
         bar.gravity = Gravity.CENTER_VERTICAL
-        bar.setPadding(dp(12), dp(4), dp(12), dp(8))
+        bar.setPadding(dp(14), dp(4), dp(14), dp(6))
         val name = SpannableString("zazkodilovOS")
         name.setSpan(ForegroundColorSpan(0xFFFF5252.toInt()), 10, 12, 0)
         val left = label("", 11f, 0xCCFFFFFF.toInt(), Gravity.START or Gravity.CENTER_VERTICAL)
         left.text = name
         val clock = TextClock(this)
         clock.format24Hour = "HH:mm"; clock.format12Hour = "HH:mm"
-        clock.textSize = 20f; clock.setTextColor(Color.WHITE); clock.gravity = Gravity.CENTER
-        clock.typeface = Typeface.DEFAULT_BOLD
-        val batt = label("", 11f, Color.WHITE, Gravity.END or Gravity.CENTER_VERTICAL)
+        clock.textSize = 22f; clock.setTextColor(Color.WHITE); clock.gravity = Gravity.CENTER
+        clock.typeface = medium()
+        val battWrap = LinearLayout(this)
+        battWrap.gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        val batt = label("", 12f, md3.onSurface, Gravity.CENTER)
+        batt.typeface = medium()
+        batt.setPadding(dp(10), dp(4), dp(10), dp(4))
+        batt.background = shape(Md3.a(md3.surfaceContainerHigh, 0.85f), 14)
         updateBatt(batt); battView = batt
-        for (v in listOf<View>(left, clock, batt)) bar.addView(v, LinearLayout.LayoutParams(0, -2, 1f))
+        battWrap.addView(batt)
+        bar.addView(left, LinearLayout.LayoutParams(0, -2, 1f))
+        bar.addView(clock, LinearLayout.LayoutParams(0, -2, 1f))
+        bar.addView(battWrap, LinearLayout.LayoutParams(0, -2, 1f))
         col.addView(bar)
 
+        val tt = tiktokPkg()
         val defs = listOf(
             Tile("MAX", "ru.oneme.app", "max") { openApp("MAX", "ru.oneme.app") },
             Tile("Telegram", "org.telegram.messenger", "telegram") { openApp("Telegram", "org.telegram.messenger") },
@@ -442,7 +486,11 @@ class MainActivity : Activity() {
             Tile("ИИ", "", "ai") { show(Mode.AIMENU) },
             Tile("Игры", "", "games") { show(Mode.GAMES) },
             Tile("Chrome", "com.android.chrome", "chrome") { openApp("Chrome", "com.android.chrome") },
-            Tile("YouTube", "com.google.android.youtube", "youtube") { openApp("YouTube", "com.google.android.youtube") }
+            Tile("YouTube", "com.google.android.youtube", "youtube") { openApp("YouTube", "com.google.android.youtube") },
+            Tile("TikTok", tt ?: "", "tiktok") {
+                val p = tiktokPkg()
+                if (p != null) openApp("TikTok", p) else toast("TikTok не найден на устройстве")
+            }
         )
         hubActions = defs.map { it.act }
         if (sel >= defs.size) sel = 0
@@ -452,9 +500,11 @@ class MainActivity : Activity() {
         for ((r, chunk) in defs.chunked(3).withIndex()) {
             val row = LinearLayout(this)
             row.gravity = Gravity.CENTER
+            if (chunk.size == 1) row.addView(View(this), LinearLayout.LayoutParams(0, -1, 1f))
             for ((c, d) in chunk.withIndex()) {
                 row.addView(tile(d, r * 3 + c == sel), LinearLayout.LayoutParams(0, -1, 1f))
             }
+            if (chunk.size == 1) row.addView(View(this), LinearLayout.LayoutParams(0, -1, 1f))
             grid.addView(row, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         col.addView(grid, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -465,19 +515,19 @@ class MainActivity : Activity() {
         val t = LinearLayout(this)
         t.orientation = LinearLayout.VERTICAL
         t.gravity = Gravity.CENTER
-        t.setPadding(dp(4), dp(6), dp(4), dp(6))
+        t.setPadding(dp(4), dp(4), dp(4), dp(4))
         val drawable: Drawable? = if (d.pkg.isNotEmpty()) appDrawable(d.pkg) else null
-        t.addView(IconView(this, d.kind, drawable), LinearLayout.LayoutParams(dp(56), dp(56)))
+        t.addView(IconView(this, d.kind, drawable), LinearLayout.LayoutParams(dp(52), dp(52)))
         val lbl = label(d.name, 11f, Color.WHITE, Gravity.CENTER)
         lbl.setShadowLayer(4f, 0f, 1f, 0xAA000000.toInt())
         lbl.maxLines = 1
         lbl.setPadding(0, dp(4), 0, 0)
         t.addView(lbl)
         if (selected) {
-            t.background = GradientDrawable().apply {
-                setColor(0x33FFFFFF); setStroke(dp(2), 0xCCFFFFFF.toInt()); cornerRadius = dp(18).toFloat()
-            }
-            t.scaleX = 1.06f; t.scaleY = 1.06f
+            t.background = shape(Md3.a(md3.secondaryContainer, 0.85f), 24, md3.primary, 2)
+            t.scaleX = 1.05f; t.scaleY = 1.05f
+        } else {
+            t.background = ripple(shape(Color.TRANSPARENT, 24), 24)
         }
         t.setOnClickListener { d.act() }
         return t
@@ -496,16 +546,61 @@ class MainActivity : Activity() {
         tv.text = (if (chg) "⚡ " else "") + "${lvl * 100 / sc}%"
     }
 
-    // ================= меню =================
+    /** Ищет TikTok (в том числе мод) среди установленных приложений: сначала по известным пакетам, потом по имени пакета, потом по названию. */
+    @Suppress("DEPRECATION")
+    private fun tiktokPkg(): String? {
+        val pm = packageManager
+        val cached = tiktokCache
+        if (cached != null && pm.getLaunchIntentForPackage(cached) != null) return cached
+        tiktokCache = null
+        for (p in TIKTOK_PKGS) if (pm.getLaunchIntentForPackage(p) != null) { tiktokCache = p; return p }
+
+        val now = System.currentTimeMillis()
+        if (now - tiktokQuickAt < 15000) return null
+        tiktokQuickAt = now
+
+        val apps = try { pm.getInstalledApplications(0) } catch (e: Exception) { emptyList() }
+        for (a in apps) {
+            val n = a.packageName.lowercase()
+            if (n == packageName) continue
+            if ((n.contains("tiktok") || n.contains("musically") || n.contains("trill")) && pm.getLaunchIntentForPackage(a.packageName) != null) {
+                tiktokCache = a.packageName
+                return a.packageName
+            }
+        }
+        // по названию приложения — дольше, поэтому в фоне
+        if (!tiktokDeepRunning && now - tiktokDeepAt > 60000) {
+            tiktokDeepRunning = true; tiktokDeepAt = now
+            Thread {
+                var found: String? = null
+                try {
+                    for (a in apps) {
+                        if (a.packageName == packageName || pm.getLaunchIntentForPackage(a.packageName) == null) continue
+                        val l = pm.getApplicationLabel(a).toString().lowercase()
+                        if (l.contains("tiktok") || l.contains("tik tok") || l.contains("тикток") || l.contains("тик ток")) { found = a.packageName; break }
+                    }
+                } catch (e: Exception) { }
+                val res = found
+                runOnUiThread {
+                    tiktokDeepRunning = false
+                    if (res != null) { tiktokCache = res; if (mode == Mode.HUB) show(Mode.HUB, false) }
+                }
+            }.start()
+        }
+        return null
+    }
+
+    // ================= меню (Material You) =================
     private fun menuView(title: String, items: List<Item>): View {
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
-        col.addView(label(title, 20f, Color.WHITE, Gravity.CENTER).apply {
-            typeface = Typeface.DEFAULT_BOLD; setPadding(0, dp(14), 0, dp(10))
+        col.setBackgroundColor(md3.surface)
+        col.addView(label(title, 28f, md3.onSurface, Gravity.START).apply {
+            typeface = medium(); setPadding(dp(24), dp(30), dp(24), dp(14))
         })
         val list = LinearLayout(this)
         list.orientation = LinearLayout.VERTICAL
-        list.setPadding(dp(8), 0, dp(8), dp(12))
+        list.setPadding(dp(12), 0, dp(12), dp(14))
         var selView: View? = null
         for ((i, item) in items.withIndex()) {
             val r = row(item, i == menuSel)
@@ -516,25 +611,24 @@ class MainActivity : Activity() {
         sv.isVerticalScrollBarEnabled = false
         sv.addView(list)
         col.addView(sv, LinearLayout.LayoutParams(-1, 0, 1f))
-        selView?.let { v -> sv.post { sv.scrollTo(0, max(0, v.top - dp(90))) } }
-        return withWall(col)
+        selView?.let { v -> sv.post { sv.scrollTo(0, max(0, v.top - dp(120))) } }
+        return col
     }
 
     private fun row(item: Item, selected: Boolean): View {
         val l = LinearLayout(this)
         l.orientation = LinearLayout.VERTICAL
-        l.setPadding(dp(16), dp(12), dp(16), dp(12))
-        l.background = GradientDrawable().apply {
-            cornerRadius = dp(14).toFloat()
-            setColor(if (selected) 0x59FFFFFF else 0x2AFFFFFF)
-            if (selected) setStroke(dp(2), 0xE6FFFFFF.toInt())
-        }
-        l.addView(label(item.title, 15f, Color.WHITE, Gravity.START).apply { if (selected) typeface = Typeface.DEFAULT_BOLD })
+        l.setPadding(dp(20), dp(14), dp(20), dp(14))
+        val bg = if (selected) shape(md3.secondaryContainer, 22, md3.primary, 2) else shape(md3.surfaceContainer, 22)
+        l.background = ripple(bg, 22)
+        l.addView(label(item.title, 16f, if (selected) md3.onSecondaryContainer else md3.onSurface, Gravity.START).apply {
+            if (selected) typeface = medium()
+        })
         val sub = item.sub
-        if (sub != null) l.addView(label(sub, 11f, 0xB3FFFFFF.toInt(), Gravity.START))
+        if (sub != null) l.addView(label(sub, 12f, md3.onSurfaceVariant, Gravity.START).apply { setPadding(0, dp(2), 0, 0) })
         l.setOnClickListener { item.act() }
         val w = FrameLayout(this)
-        w.setPadding(dp(6), dp(4), dp(6), dp(4))
+        w.setPadding(dp(4), dp(3), dp(4), dp(3))
         w.addView(l)
         return w
     }
@@ -546,7 +640,7 @@ class MainActivity : Activity() {
         },
         Item("Модель Gemini", geminiModel) {
             editDialog("Модель Gemini", geminiModel, false) {
-                geminiModel = it.trim().ifEmpty { "gemini-2.0-flash-lite" }
+                geminiModel = it.trim().ifEmpty { DEFAULT_MODEL }
                 prefs.edit().putString("gemini_model", geminiModel).apply(); show(Mode.ADMIN, false)
             }
         },
@@ -623,7 +717,7 @@ class MainActivity : Activity() {
     }
 
     private fun showWallpaperDialog() {
-        val walls = arrayOf("Синий", "Зелёный", "Фиолетовый", "Оранжевый", "Чёрный")
+        val walls = arrayOf("Синий", "Зелёный", "Фиолетовый", "Оранжевый", "Чёрный", "Material You (цвета системы)")
         AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
             .setTitle("Обои")
             .setItems(walls) { _, i -> prefs.edit().putInt("wall", i).apply(); show(Mode.SETTINGS, false) }
@@ -631,21 +725,29 @@ class MainActivity : Activity() {
     }
 
     private fun aboutView(): View {
+        val root = FrameLayout(this)
+        root.setBackgroundColor(md3.surface)
+
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
-        col.setPadding(dp(15), dp(20), dp(15), dp(15))
-        col.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFF1A237E.toInt(), 0xFF0D1442.toInt()))
+        col.setPadding(dp(20), dp(30), dp(20), dp(16))
 
         val sp = SpannableString("zazkodilovOS")
-        sp.setSpan(ForegroundColorSpan(Color.WHITE), 0, 10, 0)
+        sp.setSpan(ForegroundColorSpan(md3.onSurface), 0, 10, 0)
         sp.setSpan(ForegroundColorSpan(0xFFFF5252.toInt()), 10, 12, 0)
-        val t = label("", 34f, Color.WHITE, Gravity.CENTER)
+        val t = label("", 32f, md3.onSurface, Gravity.START)
         t.text = sp
-        t.typeface = Typeface.DEFAULT_BOLD
+        t.typeface = medium()
         col.addView(t)
-        col.addView(label("v4.1", 14f, Color.GRAY, Gravity.CENTER))
 
-        col.addView(label("""
+        val chip = label("v4.2", 12f, md3.onPrimaryContainer, Gravity.CENTER)
+        chip.typeface = medium()
+        chip.setPadding(dp(12), dp(4), dp(12), dp(4))
+        chip.background = shape(md3.primaryContainer, 12)
+        col.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
+
+        val card = infoCard()
+        card.text = """
             Имя устройства: ${Build.MODEL}
             Версия Android: ${Build.VERSION.RELEASE}
 
@@ -659,66 +761,141 @@ class MainActivity : Activity() {
             Даже это написал не он,
             а его личный ИИ-агент,
             потому что он попросил.
-        """.trimIndent(), 12f, Color.WHITE, Gravity.START).apply { setPadding(0, dp(20), 0, dp(10)) })
+        """.trimIndent()
+        val sv = ScrollView(this)
+        sv.isVerticalScrollBarEnabled = false
+        sv.addView(card)
+        col.addView(sv, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(16); bottomMargin = dp(12) })
 
-        col.addView(row(Item("Назад") { show(Mode.SETTINGS) }, true))
-        return col
+        col.addView(mbtn("Назад", 1) { show(Mode.SETTINGS) }, LinearLayout.LayoutParams(-1, -2))
+        root.addView(col, FrameLayout.LayoutParams(-1, -1))
+
+        // собака: небольшая, с краю — и заметна, и не мешает
+        val dog = DogView(this)
+        dog.alpha = 0.92f
+        root.addView(dog, FrameLayout.LayoutParams(dp(78), dp(140), Gravity.BOTTOM or Gravity.END).apply {
+            rightMargin = dp(10); bottomMargin = dp(96)
+        })
+        return root
+    }
+
+    private fun infoCard(): TextView {
+        val v = label("", 13f, md3.onSurface, Gravity.START)
+        v.setPadding(dp(18), dp(16), dp(18), dp(16))
+        v.background = shape(md3.surfaceContainer, 24)
+        v.setLineSpacing(0f, 1.1f)
+        return v
     }
 
     // ================= ИИ =================
     private fun aiView(): View {
         val l = LinearLayout(this)
         l.orientation = LinearLayout.VERTICAL
-        l.setBackgroundColor(Color.BLACK)
-        l.setPadding(dp(8), dp(8), dp(8), dp(8))
+        l.setBackgroundColor(md3.surface)
+        l.setPadding(dp(16), dp(26), dp(16), dp(14))
 
-        l.addView(label(AI_MODELS[aiSel].first, 18f, Color.WHITE, Gravity.CENTER).apply { typeface = Typeface.DEFAULT_BOLD })
-        l.addView(label("Vol+ = фото, Vol- = голос", 10f, Color.GRAY, Gravity.CENTER))
+        l.addView(label(AI_MODELS[aiSel].first, 28f, md3.onSurface, Gravity.START).apply { typeface = medium() })
+        l.addView(label("Vol+ — фото  ·  Vol- — голос", 12f, md3.onSurfaceVariant, Gravity.START).apply { setPadding(0, dp(2), 0, dp(12)) })
 
-        val out = label(aiText, 14f, Color.WHITE, Gravity.START)
+        val out = label("", 15f, md3.onSurface, Gravity.START)
+        out.setPadding(dp(18), dp(16), dp(18), dp(16))
+        out.setLineSpacing(0f, 1.1f)
         out.setTextIsSelectable(true)
         aiOut = out
+        styleAiOut(out)
         val sv = ScrollView(this)
+        sv.isVerticalScrollBarEnabled = false
+        sv.background = shape(md3.surfaceContainer, 24)
         sv.addView(out)
         l.addView(sv, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        val btns = LinearLayout(this)
-        fun lp() = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), dp(6), dp(3), 0) }
-        btns.addView(btn("📷 Фото") { takePhoto() }, lp())
-        btns.addView(btn("🎤 Голос") { askVoice() }, lp())
-        btns.addView(btn("Назад") { show(Mode.AIMENU) }, lp())
-        l.addView(btns)
+        fun lp() = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(8), dp(4), 0) }
+        val r1 = LinearLayout(this)
+        r1.addView(mbtn("📷  Фото", 0) { takePhoto() }, lp())
+        r1.addView(mbtn("🎤  Голос", 1) { askVoice() }, lp())
+        l.addView(r1)
+        val r2 = LinearLayout(this)
+        r2.addView(mbtn("🖼  Вложить", 1) { pickPhoto() }, lp())
+        r2.addView(mbtn("Назад", 2) { show(Mode.AIMENU) }, lp())
+        l.addView(r2)
         return l
     }
 
-    private fun btn(text: String, f: () -> Unit): View {
-        val v = label(text, 13f, Color.WHITE, Gravity.CENTER)
-        v.setPadding(dp(6), dp(12), dp(6), dp(12))
-        v.background = GradientDrawable().apply { setColor(0xFF263238.toInt()); setStroke(dp(1), 0x66FFFFFF); cornerRadius = dp(12).toFloat() }
-        v.setOnClickListener { f() }
-        return v
+    private fun styleAiOut(tv: TextView) {
+        if (aiText.isEmpty()) { tv.text = "Ответ появится здесь"; tv.setTextColor(md3.onSurfaceVariant) }
+        else { tv.text = aiText; tv.setTextColor(md3.onSurface) }
     }
 
+    private fun setAiText(s: String) {
+        aiText = s
+        if (mode == Mode.AI) aiOut?.let { styleAiOut(it) }
+    }
+
+    private fun openCamQuiet() {
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
+        val c = cam ?: InstantCamera(this, h).also { cam = it }
+        c.open()
+    }
+
+    /** Мгновенный снимок без системной камеры. Первый раз попросит разрешение на камеру. */
     private fun takePhoto() {
         if (geminiKey.isBlank()) { toast("Введи API ключ в админке"); return }
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), REQ_CAM_PERM)
+            return
+        }
+        val c = cam ?: InstantCamera(this, h).also { cam = it }
+        vibrate(35)
+        setAiText("📷 снимаю...")
+        c.capture(File(cacheDir, "photo.jpg")) { f ->
+            if (f != null) ask(aiPrompt, f)
+            else { setAiText(""); toast("Камера не сработала, открываю обычную"); takePhotoSystem() }
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_CAM_PERM) {
+            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                toast("Камера разрешена — жми ещё раз")
+                if (mode == Mode.AI) openCamQuiet()
+            } else toast("Без доступа к камере фото не снять")
+        }
+    }
+
+    /** Запасной вариант: обычная камера телефона */
+    @Suppress("DEPRECATION")
+    private fun takePhotoSystem() {
         try {
             val file = File(cacheDir, "photo.jpg")
             if (file.exists()) file.delete()
             val uri = FileProvider.getUriForFile(this, "com.zazkodilov.launcher.fp", file)
             startActivityForResult(
                 Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, uri)
-                    .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION), 8
+                    .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION), REQ_PHOTO_SYSTEM
             )
         } catch (e: Exception) { toast("Камера недоступна") }
     }
 
+    /** Вложить фото из галереи — только касанием кнопки */
+    @Suppress("DEPRECATION")
+    private fun pickPhoto() {
+        if (geminiKey.isBlank()) { toast("Введи API ключ в админке"); return }
+        try {
+            startActivityForResult(
+                Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE), REQ_PICK
+            )
+        } catch (e: Exception) { toast("Не удалось открыть галерею") }
+    }
+
+    @Suppress("DEPRECATION")
     private fun askVoice() {
         if (geminiKey.isBlank()) { toast("Введи API ключ в админке"); return }
         try {
             startActivityForResult(
                 Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU"), 7
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU"), REQ_VOICE
             )
         } catch (e: Exception) { toast("Голосовой ввод недоступен") }
     }
@@ -727,30 +904,38 @@ class MainActivity : Activity() {
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         super.onActivityResult(req, res, data)
         if (res != RESULT_OK) return
-        if (req == 7) {
-            val t = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() ?: return
-            ask(t, null)
-        } else if (req == 8) {
-            ask(aiPrompt, File(cacheDir, "photo.jpg"))
+        when (req) {
+            REQ_VOICE -> {
+                val t = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() ?: return
+                ask(t, null)
+            }
+            REQ_PHOTO_SYSTEM -> ask(aiPrompt, File(cacheDir, "photo.jpg"))
+            REQ_PICK -> {
+                val uri = data?.data ?: return
+                ask(aiPrompt, null, uri)
+            }
         }
     }
 
-    private fun setAiText(s: String) {
-        aiText = s
-        if (mode == Mode.AI) aiOut?.text = s
-    }
-
-    private fun ask(q: String, photo: File?) {
+    private fun ask(q: String, photo: File?, uri: Uri? = null) {
         if (geminiKey.isBlank()) { toast("Нет API ключа"); return }
         setAiText("думаю...")
-        val model = AI_MODELS[aiSel].second
+        val persona = AI_MODELS[aiSel].second
         Thread {
             val res = try {
-                val b64 = if (photo != null) encodePhoto(photo) else null
-                askGemini(q, b64, model)
+                val src: File? = if (uri != null) copyUri(uri) else photo
+                val b64 = if (src != null) encodePhoto(src) else null
+                askGemini(q, b64, persona)
             } catch (e: Exception) { "Ошибка: ${e.message ?: e.javaClass.simpleName}" }
             runOnUiThread { setAiText(res) }
         }.start()
+    }
+
+    private fun copyUri(uri: Uri): File {
+        val out = File(cacheDir, "attach.jpg")
+        val ins = contentResolver.openInputStream(uri) ?: throw IllegalStateException("не удалось открыть файл")
+        ins.use { i -> out.outputStream().use { o -> i.copyTo(o) } }
+        return out
     }
 
     private fun encodePhoto(file: File): String {
@@ -762,12 +947,14 @@ class MainActivity : Activity() {
         while (max(o.outWidth, o.outHeight) / sm > 1600) sm *= 2
         var bmp: Bitmap = BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sm })
             ?: throw IllegalStateException("не удалось декодировать фото")
-        val rot = when (ExifInterface(path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-            else -> 0f
-        }
+        val rot = try {
+            when (ExifInterface(path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+        } catch (e: Exception) { 0f }
         if (rot != 0f) bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(rot) }, true)
         val bo = ByteArrayOutputStream()
         bmp.compress(Bitmap.CompressFormat.JPEG, 80, bo)
@@ -821,17 +1008,47 @@ class MainActivity : Activity() {
 
     private fun withWall(v: View): View {
         val f = FrameLayout(this)
-        f.addView(WallView(this, prefs.getInt("wall", 0)), FrameLayout.LayoutParams(-1, -1))
+        f.addView(WallView(this, prefs.getInt("wall", 5), md3), FrameLayout.LayoutParams(-1, -1))
         f.addView(v, FrameLayout.LayoutParams(-1, -1))
         return f
     }
 
     @Suppress("DEPRECATION")
-    private fun vibrate() {
+    private fun vibrate(ms: Long = 80) {
         try {
             val v = getSystemService(VIBRATOR_SERVICE) as? Vibrator
-            v?.vibrate(VibrationEffect.createOneShot(80, VibrationEffect.DEFAULT_AMPLITUDE))
+            v?.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
         } catch (e: Exception) { }
+    }
+
+    // ---- Material You: фигуры, ripple, кнопки ----
+    private fun medium(): Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+
+    private fun shape(color: Int, radiusDp: Int, strokeColor: Int = 0, strokeDp: Int = 0): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(radiusDp).toFloat()
+            if (strokeDp > 0) setStroke(dp(strokeDp), strokeColor)
+        }
+
+    private fun ripple(content: GradientDrawable, radiusDp: Int): Drawable =
+        RippleDrawable(ColorStateList.valueOf(md3.ripple), content, shape(Color.WHITE, radiusDp))
+
+    /** Кнопка Material 3: 0 = заполненная, 1 = tonal, 2 = контурная */
+    private fun mbtn(text: String, kind: Int, f: () -> Unit): View {
+        val bg: Int; val fg: Int
+        when (kind) {
+            0 -> { bg = md3.primary; fg = md3.onPrimary }
+            1 -> { bg = md3.secondaryContainer; fg = md3.onSecondaryContainer }
+            else -> { bg = Color.TRANSPARENT; fg = md3.primary }
+        }
+        val v = label(text, 14f, fg, Gravity.CENTER)
+        v.typeface = medium()
+        v.minHeight = dp(48)
+        v.setPadding(dp(16), 0, dp(16), 0)
+        v.background = ripple(if (kind == 2) shape(bg, 24, md3.outline, 1) else shape(bg, 24), 24)
+        v.setOnClickListener { f() }
+        return v
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()

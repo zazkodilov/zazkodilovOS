@@ -35,6 +35,7 @@ class IconView(c: Context, private val kind: String, private val app: Drawable?)
             "telegram" -> 0xFF5BC8F5.toInt() to 0xFF0288D1.toInt()
             "chrome" -> 0xFFFFFFFF.toInt() to 0xFFE3E7EA.toInt()
             "youtube" -> 0xFFFFFFFF.toInt() to 0xFFECECEC.toInt()
+            "tiktok" -> 0xFF2E2E2E.toInt() to 0xFF000000.toInt()
             else -> 0xFF78909C.toInt() to 0xFF37474F.toInt()
         }
         top = pair.first; bot = pair.second
@@ -91,6 +92,19 @@ class IconView(c: Context, private val kind: String, private val app: Drawable?)
         path.quadTo(cx, cy, cx, cy + rad)
         path.quadTo(cx, cy, cx - rad, cy)
         path.quadTo(cx, cy, cx, cy - rad)
+        path.close()
+        cv.drawPath(path, p)
+    }
+
+    private fun note(cv: Canvas, dx: Float, dy: Float, col: Int) {
+        fill(col)
+        cv.drawCircle(41f + dx, 68f + dy, 11f, p)
+        rr(49f + dx, 24f + dy, 57f + dx, 68f + dy, 3f, cv)
+        path.reset()
+        path.moveTo(57f + dx, 24f + dy)
+        path.quadTo(59f + dx, 40f + dy, 76f + dx, 42f + dy)
+        path.lineTo(76f + dx, 52f + dy)
+        path.quadTo(62f + dx, 51f + dy, 57f + dx, 38f + dy)
         path.close()
         cv.drawPath(path, p)
     }
@@ -170,6 +184,11 @@ class IconView(c: Context, private val kind: String, private val app: Drawable?)
                 fill(0xFF34A853.toInt()); cv.drawArc(r, 90f, 120f, true, p)
                 fill(Color.WHITE); cv.drawCircle(50f, 50f, 15f, p)
                 fill(0xFF4285F4.toInt()); cv.drawCircle(50f, 50f, 11.5f, p)
+            }
+            "tiktok" -> {
+                note(cv, -2.2f, -1.6f, 0xFF25F4EE.toInt())
+                note(cv, 2.2f, 1.6f, 0xFFFE2C55.toInt())
+                note(cv, 0f, 0f, Color.WHITE)
             }
             "youtube" -> {
                 fill(0xFFFF0000.toInt()); rr(15f, 29f, 85f, 71f, 15f, cv)

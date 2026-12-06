@@ -15,5 +15,5 @@ jobs:
       - run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: zazkodilov-launcher-v4.1
+          name: zazkodilov-launcher-v4.2
           path: app/build/outputs/apk/debug/*.apk

@@ -8,8 +8,8 @@ import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.view.View
 
-/** Обои в стиле iPhone: 5 вариантов, диагональный градиент, свечение, мягкие «боке»-круги и виньетка */
-class WallView(c: Context, private val style: Int) : View(c) {
+/** Обои: 5 классических вариантов + 6-й «Material You» (цвета системы), диагональный градиент, свечение, мягкие «боке»-круги и виньетка */
+class WallView(c: Context, private val style: Int, private val md3: Md3? = null) : View(c) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
 
     // тёмный угол, светлый акцент, глубокий низ
@@ -24,7 +24,8 @@ class WallView(c: Context, private val style: Int) : View(c) {
     override fun onDraw(cv: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
-        val c = pal[style.coerceIn(0, pal.size - 1)]
+        val m = md3
+        val c = if (style == 5 && m != null) intArrayOf(m.wallB, m.primary, m.wallA) else pal[style.coerceIn(0, pal.size - 1)]
 
         p.style = Paint.Style.FILL
         p.shader = LinearGradient(0f, 0f, w, h, c[0], c[2], Shader.TileMode.CLAMP)
