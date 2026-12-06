@@ -207,7 +207,7 @@ class FlapView(c: Context) : GameView(c) {
     private var spawn = 0
     private val bird = Spr(arrayOf(".y.", "yyy", ".y."), mapOf('y' to 0xFFFFEB3B.toInt()))
 
-    override fun reset() { clear(); y = 30f; vy = 0f; pipes.clear(); spawn = 0 }
+    fun reset() { clear(); y = 30f; vy = 0f; pipes.clear(); spawn = 0 }
     override fun act(up: Boolean) { vy = 2.5f }
     override fun update() {
         vy -= 0.25f; y += vy
@@ -244,7 +244,7 @@ class SnakeView(c: Context) : GameView(c) {
     override val skyTop = 0xFF1B5E20.toInt()
     override val skyBot = 0xFF2E7D32.toInt()
 
-    override fun reset() { clear(); x = 40f; y = 30f; dx = 1f; dy = 0f; tail.clear(); grow = 0; spawnFood() }
+    fun reset() { clear(); x = 40f; y = 30f; dx = 1f; dy = 0f; tail.clear(); grow = 0; spawnFood() }
     private fun spawnFood() { fx = Random.nextInt(5, 75).toFloat(); fy = Random.nextInt(5, 50).toFloat() }
     override fun act(up: Boolean) { dy = if (up) -1f else 1f; dx = 0f }
     override fun touch(x: Float, y: Float, down: Boolean) {
@@ -277,7 +277,7 @@ class ArkView(c: Context) : GameView(c) {
     override val skyTop = 0xFF1A237E.toInt()
     override val skyBot = 0xFF4A148C.toInt()
 
-    override fun reset() { clear(); lives = 3; pad = 40f; build(); serve() }
+    fun reset() { clear(); lives = 3; pad = 40f; build(); serve() }
     private fun build() { bricks.clear(); for (r in 0..4) for (i in 0..7) bricks.add(floatArrayOf(5f + i * 9f, 15f + r * 5f, r.toFloat())) }
     private fun serve() { bx = 40f; by = 45f; vx = 1f; vy = -1.5f }
     override fun act(up: Boolean) { pad = (pad + if (up) 5f else -5f).coerceIn(8f, 72f) }
@@ -311,7 +311,7 @@ class SpaceView(c: Context) : GameView(c) {
     override val skyTop = 0xFF000010.toInt()
     override val skyBot = 0xFF1A237E.toInt()
 
-    override fun reset() { clear(); sx = 40f; lives = 3; bullets.clear(); enemies.clear() }
+    fun reset() { clear(); sx = 40f; lives = 3; bullets.clear(); enemies.clear() }
     override fun act(up: Boolean) { sx = (sx + if (up) 5f else -5f).coerceIn(5f, 75f) }
     override fun touch(x: Float, y: Float, down: Boolean) { if (dead) { if (down) reset() } else sx = x.coerceIn(5f, 75f) }
     override fun update() {
@@ -349,7 +349,7 @@ class DinoView(c: Context) : GameView(c) {
     override val skyTop = 0xFFFFCC80.toInt()
     override val skyBot = 0xFFFFF8E1.toInt()
 
-    override fun reset() { clear(); y = 0f; vy = 0f; obs.clear(); spawn = 0 }
+    fun reset() { clear(); y = 0f; vy = 0f; obs.clear(); spawn = 0 }
     override fun act(up: Boolean) { if (up) { if (y <= 0) vy = 3f } else duck = true }
     override fun update() {
         vy -= 0.2f; y += vy; if (y < 0) { y = 0f; vy = 0f }
