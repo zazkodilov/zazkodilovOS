@@ -5,9 +5,10 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.Typeface
+import android.app.AlertDialog
 import android.os.BatteryManager
 import android.os.Bundle
-import android.os.Handler
+import android.os.Handler                                                                                                                                                                                                                                                                                                                                                                                                            
 import android.os.Looper
 import android.provider.MediaStore
 import android.provider.Settings
@@ -581,7 +582,7 @@ class MainActivity : Activity() {
         col.addView(label("Настройки", 20f, Color.WHITE, Gravity.CENTER).apply { setPadding(0, dp(10), 0, dp(10)) })
 
         col.addView(row("О zazkodilovOS") { show(Mode.ABOUT) })
-        col.addView(row("Обои", "5 вариантов") { showWallpaperDialog() })
+        col.addView(row("Обои") { showWallpaperDialog() })
 
         val sysRows = listOf("Wi-Fi" to Settings.ACTION_WIFI_SETTINGS, "Bluetooth" to Settings.ACTION_BLUETOOTH_SETTINGS,
             "Дисплей" to Settings.ACTION_DISPLAY_SETTINGS, "Звук" to Settings.ACTION_SOUND_SETTINGS,
