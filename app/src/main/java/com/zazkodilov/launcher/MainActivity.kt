@@ -269,11 +269,14 @@ class MainActivity : Activity() {
         val lcd = LcdView(this)
         lcd.text = if (showAns) answer else expr
         val gd = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            // true обязательно: иначе система не отдаёт остальные события жеста (тап, двойной тап, долгое)
+            override fun onDown(e: MotionEvent): Boolean = true
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean { newExample(); show(Mode.CALC, false); return true }
             override fun onDoubleTap(e: MotionEvent): Boolean { show(Mode.HUB); return true }
             override fun onLongPress(e: MotionEvent) { showAns = !showAns; show(Mode.CALC, false) }
         })
-        lcd.setOnTouchListener { _, e -> gd.onTouchEvent(e) }
+        f.isClickable = true
+        f.setOnTouchListener { _, e -> gd.onTouchEvent(e) }
         f.addView(lcd, FrameLayout.LayoutParams(-1, dp(110), Gravity.CENTER))
         return f
     }
