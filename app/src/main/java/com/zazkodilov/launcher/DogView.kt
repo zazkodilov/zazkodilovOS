@@ -9,6 +9,10 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.view.View
 
+/**
+ * Зацикленная анимация собаки (кадры лежат в assets/dog/*.webp, всего ~140 КБ).
+ * Кадры грузятся в фоне при появлении на экране; в конце ролика собака «позирует» ~0,8 с, потом всё сначала.
+ */
 class DogView(c: Context) : View(c) {
     private var frames: List<Bitmap> = emptyList()
     private var idx = 0

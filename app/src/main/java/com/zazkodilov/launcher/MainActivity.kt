@@ -28,6 +28,7 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.text.InputType
+import android.util.TypedValue
 import android.text.SpannableString
 import android.text.style.ForegroundColorSpan
 import android.util.Base64
@@ -158,10 +159,12 @@ class MainActivity : Activity() {
         aiPrompt = prefs.getString("ai_prompt", DEFAULT_PROMPT) ?: DEFAULT_PROMPT
         nightMode = prefs.getBoolean("night", true)
 
+        // Рабочая зона: ровно 55 мм от верхнего края (в физических миллиметрах, не в пикселях).
+        // Всё ниже — глухой чёрный фон без интерактивных элементов.
         val main = FrameLayout(this)
         main.setBackgroundColor(Color.BLACK)
         content = FrameLayout(this)
-        main.addView(content, FrameLayout.LayoutParams(-1, -1))
+        main.addView(content, FrameLayout.LayoutParams(-1, workAreaPx(), Gravity.TOP))
         setContentView(main)
         hideBars()
         applyNightMode()
@@ -1052,6 +1055,10 @@ class MainActivity : Activity() {
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    /** 55 мм по высоте экрана, в пикселях этого устройства */
+    private fun workAreaPx(): Int =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_MM, 55f, resources.displayMetrics).toInt()
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
     private fun label(t: String, size: Float, color: Int, g: Int): TextView {
         val v = TextView(this)
