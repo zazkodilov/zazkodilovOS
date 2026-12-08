@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
+import android.view.GestureDetector
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Matrix
@@ -71,10 +72,6 @@ class MainActivity : Activity() {
     private var expr = ""
     private var answer = ""
     private var showAns = false
-    private var combo = ""
-    private var comboTime = 0L
-    private var lastVolUp = 0L
-    private var longFired = false
 
     // PIN
     private var pin = ""
@@ -211,88 +208,40 @@ class MainActivity : Activity() {
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (mode == Mode.HUB) { h.removeCallbacks(idleRun); h.postDelayed(idleRun, 30000) }
+        if (ev.actionMasked == MotionEvent.ACTION_UP) checkCorners(ev.x, ev.y)
         return super.dispatchTouchEvent(ev)
     }
 
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onBackPressed() {}
 
-    // ================= кнопки громкости =================
-    // Короткое нажатие срабатывает при отпускании, удержание (>0,5 с) — отдельное действие.
-    override fun onKeyDown(k: Int, e: KeyEvent): Boolean {
-        if (k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN) {
-            if (e.repeatCount == 0) longFired = false
-            else if (e.repeatCount == 1 && !longFired) { longFired = true; onVolLong(k == KeyEvent.KEYCODE_VOLUME_UP) }
-            return true
-        }
-        return super.onKeyDown(k, e)
-    }
-
-    override fun onKeyUp(k: Int, e: KeyEvent): Boolean {
-        if (k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN) {
-            if (!longFired) { if (k == KeyEvent.KEYCODE_VOLUME_UP) onVolUp() else onVolDown() }
-            longFired = false
-            return true
-        }
-        return super.onKeyUp(k, e)
-    }
-
-    private fun isGame() = mode.ordinal >= Mode.SLOTS.ordinal
-    private fun isMenu() = mode == Mode.ADMIN || mode == Mode.SETTINGS || mode == Mode.GAMES || mode == Mode.AIMENU
     private fun locked() = System.currentTimeMillis() < lockUntil
 
-    private fun comboPush(ch: Char): String {
+    // ================= скрытые жесты (без кнопок громкости) =================
+    private val cornerTaps = ArrayList<Long>()
+    private var cornerSide = 0
+
+    /** Тройной тап в правом верхнем углу — экстренный выход в калькулятор (работает везде).
+     *  Четыре тапа в левом верхнем углу на калькуляторе — вход в PIN-админку. Ничего не отображается. */
+    private fun checkCorners(x: Float, y: Float) {
+        val s = dp(72).toFloat()
+        val w = window.decorView.width.toFloat()
+        val side = when {
+            y < s && x > w - s -> 1
+            y < s && x < s -> 2
+            else -> 0
+        }
+        if (side == 0) return
         val now = System.currentTimeMillis()
-        if (now - comboTime > 2500) combo = ""
-        comboTime = now
-        combo = (combo + ch).takeLast(6)
-        return combo
-    }
-
-    private fun onVolUp() {
-        if (isGame()) { game?.onKey(true); return }
-        val now = System.currentTimeMillis()
-        when {
-            mode == Mode.CALC -> {
-                val dbl = now - lastVolUp < 400
-                lastVolUp = now
-                val cmb = comboPush('U')
-                when {
-                    cmb.endsWith("DDUU") -> { combo = ""; startPin(false) }
-                    dbl -> { combo = ""; lastVolUp = 0; show(Mode.HUB) }
-                    cmb == "DDU" -> {}
-                    else -> { newExample(); show(Mode.CALC, false) }
-                }
-            }
-            mode == Mode.HUB -> { sel = (sel + 1) % max(1, hubActions.size); show(Mode.HUB, false) }
-            mode == Mode.PIN -> if (!locked()) { digit = (digit + 1) % 10; show(Mode.PIN, false) }
-            isMenu() -> { menuSel = (menuSel + 1) % max(1, menu.size); show(mode, false) }
-            mode == Mode.AI -> takePhoto()
-        }
-    }
-
-    private fun onVolDown() {
-        if (isGame()) { game?.onKey(false); return }
-        when {
-            mode == Mode.CALC -> {
-                val cmb = comboPush('D')
-                if (cmb.endsWith("DD")) { showAns = true; show(Mode.CALC, false) }
-            }
-            mode == Mode.HUB -> { sel = (sel + hubActions.size - 1) % max(1, hubActions.size); show(Mode.HUB, false) }
-            mode == Mode.PIN -> if (!locked()) pinConfirm()
-            isMenu() -> { menuSel = (menuSel + menu.size - 1) % max(1, menu.size); show(mode, false) }
-            mode == Mode.AI -> askVoice()
-        }
-    }
-
-    private fun onVolLong(up: Boolean) {
-        if (up) {   // экстренный выход в калькулятор откуда угодно
-            if (mode != Mode.CALC && mode != Mode.BOOT) show(Mode.CALC)
-            return
-        }
-        when {
-            mode == Mode.HUB -> hubActions.getOrNull(sel)?.invoke()
-            isMenu() -> menu.getOrNull(menuSel)?.let { it.act() }
+        if (side != cornerSide || now - (cornerTaps.lastOrNull() ?: 0L) > 1200) cornerTaps.clear()
+        cornerSide = side
+        cornerTaps.add(now)
+        cornerTaps.removeAll { now - it > 1500 }
+        val need = if (side == 1) 3 else 4
+        if (cornerTaps.size >= need) {
+            cornerTaps.clear()
+            if (side == 1) show(Mode.CALC)
+            else if (mode == Mode.CALC) startPin(false)
         }
     }
 
@@ -319,6 +268,12 @@ class MainActivity : Activity() {
         f.setBackgroundColor(Color.BLACK)
         val lcd = LcdView(this)
         lcd.text = if (showAns) answer else expr
+        val gd = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean { newExample(); show(Mode.CALC, false); return true }
+            override fun onDoubleTap(e: MotionEvent): Boolean { show(Mode.HUB); return true }
+            override fun onLongPress(e: MotionEvent) { showAns = !showAns; show(Mode.CALC, false) }
+        })
+        lcd.setOnTouchListener { _, e -> gd.onTouchEvent(e) }
         f.addView(lcd, FrameLayout.LayoutParams(-1, dp(110), Gravity.CENTER))
         return f
     }
@@ -363,7 +318,12 @@ class MainActivity : Activity() {
             col.addView(label("Заблокировано: $sec с", 16f, md3.error, Gravity.CENTER))
         } else {
             col.addView(label("$digit", 64f, md3.onSurface, Gravity.CENTER).apply { typeface = medium() })
-            col.addView(label("Vol+ — следующая цифра\nVol- — подтвердить цифру", 12f, md3.onSurfaceVariant, Gravity.CENTER).apply { setPadding(0, dp(16), 0, 0) })
+            val row = LinearLayout(this)
+            row.addView(mbtn("+1", 1) { digit = (digit + 1) % 10; show(Mode.PIN, false) },
+                LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(16), dp(4), 0) })
+            row.addView(mbtn("Далее", 0) { pinConfirm() },
+                LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(16), dp(4), 0) })
+            col.addView(row, LinearLayout.LayoutParams(-1, -2).apply { leftMargin = dp(24); rightMargin = dp(24) })
             if (fails > 0) col.addView(label("Неверно. Попыток: ${3 - fails}", 13f, md3.error, Gravity.CENTER).apply { setPadding(0, dp(10), 0, 0) })
         }
         return col
@@ -798,7 +758,7 @@ class MainActivity : Activity() {
         l.setPadding(dp(16), dp(26), dp(16), dp(14))
 
         l.addView(label(AI_MODELS[aiSel].first, 28f, md3.onSurface, Gravity.START).apply { typeface = medium() })
-        l.addView(label("Vol+ — фото  ·  Vol- — голос", 12f, md3.onSurfaceVariant, Gravity.START).apply { setPadding(0, dp(2), 0, dp(12)) })
+        l.addView(View(this), LinearLayout.LayoutParams(-1, dp(12)))
 
         val out = label("", 15f, md3.onSurface, Gravity.START)
         out.setPadding(dp(18), dp(16), dp(18), dp(16))
